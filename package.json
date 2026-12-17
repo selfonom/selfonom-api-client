@@ -1,0 +1,29 @@
+{
+  "name": "@selfonom/api-client",
+  "version": "0.1.0",
+  "description": "OpenAPI spec and typed React Query client for the Selfonom API.",
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./openapi.yaml": "./openapi.yaml"
+  },
+  "files": ["src", "openapi.yaml"],
+  "scripts": {
+    "codegen": "orval --config ./orval.config.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit"
+  },
+  "dependencies": {
+    "@tanstack/react-query": "^5.90.21"
+  },
+  "peerDependencies": {
+    "react": ">=18"
+  },
+  "devDependencies": {
+    "@types/node": "^25.3.3",
+    "@types/react": "^19.2.0",
+    "orval": "8.41.0",
+    "react": "19.1.0",
+    "typescript": "~5.9.3",
+    "prettier": "^3.9.10"
+  }
+}

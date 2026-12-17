@@ -1,0 +1,3117 @@
+openapi: 3.1.0
+info:
+  # Do not change the title, if the title changes, the import paths will be broken
+  title: Api
+  version: 0.1.0
+  description: API specification
+servers:
+  - url: /api
+    description: Base API path
+tags:
+  - name: health
+    description: Health operations
+  - name: agents
+    description: Public directory of successfully provisioned agents
+  - name: management
+    description: Authenticated Selfonom agent management
+  - name: agent-workspace
+    description: Authenticated standalone agent workspace
+paths:
+  /networks:
+    get:
+      operationId: listNetworks
+      summary: List backend network metadata and verified integration status
+      description: Public network capabilities without private RPC URLs or credentials. Planned networks are not execution-ready.
+      responses:
+        "200":
+          description: Current network registry
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/NetworkCatalogEntry"
+  /github/connection:
+    get:
+      operationId: githubConnectionPage
+      summary: GitHub connection and installation setup page
+      responses:
+        "200":
+          description: HTML connection status and setup actions
+          content:
+            text/html:
+              schema: { type: string }
+  /github/start:
+    get:
+      operationId: startGithubAuthorization
+      summary: Begin state-protected GitHub App user authorization
+      responses:
+        "302":
+          description: Redirect to GitHub authorization
+        "503":
+          description: GitHub App configuration is incomplete
+  /github/install:
+    get:
+      operationId: startGithubInstallation
+      summary: Begin a verified GitHub App installation
+      responses:
+        "302":
+          description: Redirect to GitHub installation or sign-in
+        "503":
+          description: GitHub App configuration is incomplete
+  /github/callback:
+    get:
+      operationId: githubCallback
+      summary: Complete GitHub authorization and verify installation access
+      parameters:
+        - { name: state, in: query, required: true, schema: { type: string, minLength: 40, maxLength: 128 } }
+        - { name: code, in: query, schema: { type: string, maxLength: 512 } }
+        - { name: installation_id, in: query, schema: { type: string, pattern: "^[0-9]{1,20}$" } }
+        - { name: setup_action, in: query, schema: { type: string, maxLength: 64 } }
+        - { name: error, in: query, schema: { type: string, maxLength: 128 } }
+      responses:
+        "302":
+          description: Redirect to connection status
+        "400":
+          description: Invalid or expired authorization attempt
+        "502":
+          description: GitHub authorization or installation could not be verified
+        "503":
+          description: GitHub App configuration is incomplete
+  /github/status:
+    get:
+      operationId: getGithubStatus
+      summary: Read this browser's GitHub connection status
+      responses:
+        "200":
+          description: Connection status without credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/GithubConnectionStatus"
+  /github/disconnect:
+    post:
+      operationId: disconnectGithub
+      summary: Remove this GitHub connection and all its local sessions
+      requestBody:
+        required: true
+        content:
+          application/x-www-form-urlencoded:
+            schema:
+              $ref: "#/components/schemas/GithubDisconnectInput"
+      responses:
+        "303":
+          description: Disconnected, redirect to connection page
+        "403":
+          description: Missing or invalid CSRF protection
+  /github/webhook:
+    post:
+      operationId: githubWebhook
+      summary: Receive raw-body HMAC-verified GitHub lifecycle events
+      parameters:
+        - { name: X-GitHub-Event, in: header, required: true, schema: { type: string } }
+        - { name: X-GitHub-Delivery, in: header, required: true, schema: { type: string } }
+        - { name: X-Hub-Signature-256, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GithubEventPayload"
+      responses:
+        "200":
+          description: Event processed or previously received
+        "202":
+          description: Event acknowledged without a lifecycle update
+        "400":
+          description: Invalid event or JSON
+        "401":
+          description: Signature verification failed
+        "503":
+          description: Webhook secret is not configured
+  /healthz:
+    get:
+      operationId: healthCheck
+      tags: [health]
+      summary: Health check
+      description: Returns server health status
+      responses:
+        "200":
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/HealthStatus"
+  /readinessz:
+    get:
+      operationId: readinessCheck
+      tags: [health]
+      summary: Check transaction provider readiness
+      description: Reports safe database, encryption, provider and chain readiness without exposing secrets or RPC URLs.
+      responses:
+        "200":
+          description: Current safe readiness checks
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ReadinessStatus"
+  /agents:
+    get:
+      operationId: listAgents
+      tags: [agents]
+      summary: List public agents with pagination
+      description: Returns 15 public agents per page, newest first, across the complete directory.
+      parameters:
+        - name: page
+          in: query
+          required: false
+          description: One-based page number. Each page contains 15 newest-first entries.
+          schema: { type: integer, minimum: 1, default: 1 }
+      responses:
+        "200":
+          description: Paginated public agents and total directory size
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentDirectoryPage"
+        "400":
+          description: Invalid page number
+  /management/overview:
+    get:
+      operationId: getManagementOverview
+      tags: [management]
+      summary: Read authenticated dashboard state
+      responses:
+        "200":
+          description: GitHub connection, owned agents, and real summary counts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagementOverview"
+        "401":
+          description: GitHub sign-in is required
+  /management/analytics:
+    get:
+      operationId: getManagementAnalytics
+      tags: [management]
+      summary: Read saved agent activity grouped by date, agent, and category
+      description: Reports only activity events persisted by Selfonom. It does not represent all requests, trades, uptime, or yield.
+      parameters:
+        - name: days
+          in: query
+          required: false
+          description: Number of UTC calendar days, including today.
+          schema: { type: integer, enum: [7, 30, 90], default: 30 }
+      responses:
+        "200":
+          description: Owner-scoped saved activity and its date range
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagementAnalytics"
+        "400":
+          description: Unsupported date range
+        "401":
+          description: GitHub sign-in is required
+  /management/agent-logo-uploads:
+    post:
+      operationId: createAgentLogoUpload
+      tags: [management]
+      summary: Create a one-time private upload for an agent logo
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentLogoUploadInput"
+      responses:
+        "201":
+          description: One-time upload URL and reference
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentLogoUpload"
+        "400":
+          description: Unsupported image metadata
+        "401":
+          description: GitHub sign-in is required
+  /management/agents:
+    get:
+      operationId: listManagedAgents
+      tags: [management]
+      summary: List agents owned by the authenticated GitHub user
+      responses:
+        "200":
+          description: Owned agents only
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/ManagedAgent"
+        "401":
+          description: GitHub sign-in is required
+    post:
+      operationId: createManagedAgent
+      tags: [management]
+      summary: Create or resume an idempotent agent provisioning request
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/ManagedAgentInput"
+      responses:
+        "201":
+          description: New owned agent created
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedAgent"
+        "200":
+          description: Existing request resumed idempotently
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedAgent"
+        "401":
+          description: GitHub sign-in is required
+        "409":
+          description: A valid GitHub App installation is required
+  /management/agents/drafts:
+    post:
+      operationId: createManagedAgentDraft
+      tags: [management]
+      summary: Save an agent and its validated setup before provisioning
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentDraftInput"
+      responses:
+        "201":
+          description: New agent draft saved without starting provisioning
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedAgent"
+        "200":
+          description: Existing draft returned for the same idempotency key
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedAgent"
+        "400":
+          description: Invalid or unsupported setup choices
+        "401":
+          description: GitHub sign-in is required
+        "409":
+          description: A name conflict or logo upload conflict
+        "503":
+          description: Secure credential storage is unavailable
+  /management/agents/{agentId}/deploy:
+    post:
+      operationId: deployManagedAgent
+      tags: [management]
+      summary: Start provisioning for an owned saved draft
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "202":
+          description: Draft saved and queued for provisioning
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedAgent"
+        "200":
+          description: Provisioning was already started for this agent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedAgent"
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+        "409":
+          description: Setup is incomplete, the GitHub App is not installed, or this agent cannot deploy in its current state
+  /management/agents/{agentId}:
+    get:
+      operationId: getManagedAgent
+      tags: [management]
+      summary: Read one owned agent
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Owned agent
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/ManagedAgent"
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+  /management/agents/{agentId}/logo:
+    get:
+      operationId: getManagedAgentLogo
+      tags: [management]
+      summary: Read the authenticated owner's uploaded agent logo
+      description: Streams a private in-progress logo or redirects to that agent's public GitHub Pages logo.
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Private uploaded agent logo
+          content:
+            image/png:
+              schema: { type: string, format: binary }
+            image/jpeg:
+              schema: { type: string, format: binary }
+            image/webp:
+              schema: { type: string, format: binary }
+        "302":
+          description: Redirect to the agent's verified public logo
+          headers:
+            Location:
+              schema: { type: string, format: uri }
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent or custom logo is not available
+        "503":
+          description: Private logo storage is unavailable
+  /management/agents/{agentId}/onboarding:
+    get:
+      operationId: getAgentOnboarding
+      tags: [management]
+      summary: Read durable provisioning progress
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Persisted stage state and events
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentOnboarding"
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+  /management/agents/{agentId}/retry:
+    post:
+      operationId: retryAgentProvisioning
+      tags: [management]
+      summary: Retry a failed resumable provisioning stage
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "202":
+          description: Retry accepted
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentOnboarding"
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+        "409":
+          description: Agent has no retryable failed stage
+  /management/agents/{agentId}/readme:
+    post:
+      operationId: updateAgentReadme
+      tags: [management]
+      summary: Publish the approved Selfonom README for an owned agent
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: README is published or already current
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentReadmePublishResult"
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+        "409":
+          description: The repository is not ready or has a custom README
+        "502":
+          description: GitHub could not complete the update
+  /management/agents/{agentId}/workspace:
+    get:
+      operationId: getAgentWorkspaceReleaseStatus
+      tags: [management]
+      summary: Check installed and latest workspace versions for an owned agent
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Current workspace release status
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentWorkspaceReleaseStatus"
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+        "409":
+          description: Agent is not deployed or repository cannot be safely read
+  /management/agents/{agentId}/workspace/upgrade:
+    post:
+      operationId: upgradeAgentWorkspace
+      tags: [management]
+      summary: Safely upgrade the Selfonom-managed files in an owned agent repository
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Upgrade pushed and GitHub Pages verified
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentWorkspaceUpgradeResult"
+        "202":
+          description: Upgrade pushed and GitHub Pages is still deploying
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentWorkspaceUpgradeResult"
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+        "409":
+          description: Agent is not deployed or changed files were preserved
+        "503":
+          description: Current workspace bundle is unavailable
+  /management/agents/{agentId}/settings:
+    get:
+      operationId: getAgentSettings
+      tags: [management]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Read non-secret agent settings and provider presence
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Agent configuration without saved credentials
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentSettings"
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+    patch:
+      operationId: updateAgentSettings
+      tags: [management]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Update non-secret agent preferences
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentSettingsUpdate"
+      responses:
+        "200":
+          description: Updated settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentSettings"
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+  /management/agents/{agentId}/intelligence:
+    put:
+      operationId: updateAgentIntelligence
+      tags: [management]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Select Selfonom Intelligence or configure a private LLM provider
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentIntelligenceUpdate"
+      responses:
+        "200":
+          description: Saved provider selection and credential presence only
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentIntelligenceStatus"
+        "400":
+          description: Invalid provider configuration
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+        "503":
+          description: Secure credential storage is not configured
+    delete:
+      operationId: removeAgentIntelligenceCredential
+      tags: [management]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Remove the private LLM credential and use Selfonom Intelligence
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        "200":
+          description: Managed intelligence selected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentIntelligenceStatus"
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+  /management/agents/{agentId}/intelligence/test:
+    post:
+      operationId: testAgentIntelligence
+      tags: [management]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Test an LLM provider connection without saving its credential
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentIntelligenceUpdate"
+      responses:
+        "200":
+          description: Provider test result without credential details
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentIntelligenceTest"
+        "400":
+          description: Provider rejected the model or credential
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+  /management/agents/{agentId}/networks/{networkId}/rpc:
+    put:
+      operationId: saveAgentRpc
+      tags: [management]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Set a private per-agent RPC endpoint for one supported network
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: networkId
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [ethereum, base, bnb-smart-chain, robinhood-chain, elysium, solana]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentRpcInput"
+      responses:
+        "200":
+          description: Validated endpoint state without credentials or secret URL parts
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentRpcStatus"
+        "400":
+          description: URL is invalid, unsafe, or reports the wrong network
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+        "503":
+          description: Secure credential storage is not configured
+    delete:
+      operationId: removeAgentRpc
+      tags: [management]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Remove a private RPC override and restore the Selfonom default
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: networkId
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [ethereum, base, bnb-smart-chain, robinhood-chain, elysium, solana]
+      responses:
+        "200":
+          description: Selfonom default is selected
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentRpcStatus"
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+  /management/agents/{agentId}/networks/{networkId}/rpc/test:
+    post:
+      operationId: testAgentRpc
+      tags: [management]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Test an RPC URL without saving it
+      parameters:
+        - name: agentId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: networkId
+          in: path
+          required: true
+          schema:
+            type: string
+            enum: [ethereum, base, bnb-smart-chain, robinhood-chain, elysium, solana]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/AgentRpcInput"
+      responses:
+        "200":
+          description: Endpoint test result
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentRpcTest"
+        "400":
+          description: URL is invalid, unsafe, or reports the wrong network
+        "401":
+          description: GitHub sign-in is required
+        "404":
+          description: Agent not found for this account
+  /agent-workspace/{agentId}/auth/start:
+    get:
+      operationId: startAgentWorkspaceAuthorization
+      tags: [agent-workspace]
+      summary: Begin GitHub sign-in for the standalone agent workspace
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: State-protected GitHub authorization URL
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [authorizationUrl]
+                properties:
+                  authorizationUrl: { type: string, format: uri, description: First-party Selfonom handoff that sets the state cookie before redirecting to GitHub }
+        "404":
+          description: Agent workspace is not deployed
+  /agent-workspace/auth/continue:
+    get:
+      operationId: continueAgentWorkspaceAuthorization
+      tags: [agent-workspace]
+      summary: Set the first-party OAuth state cookie and continue to GitHub
+      parameters:
+        - { name: agentId, in: query, required: true, schema: { type: string, format: uuid } }
+        - { name: state, in: query, required: true, schema: { type: string, minLength: 43, maxLength: 43, pattern: "^[A-Za-z0-9_-]{43}$" } }
+      responses:
+        "302":
+          description: Sets a short-lived, HttpOnly state cookie and redirects to GitHub
+        "400":
+          description: Invalid, expired, or mismatched authorization attempt
+        "404":
+          description: Agent workspace is no longer deployed
+  /agent-workspace/{agentId}/profile:
+    get:
+      operationId: getAgentWorkspaceProfile
+      tags: [agent-workspace]
+      summary: Read safe public identity details for a deployed agent
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Public agent identity without private settings
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentWorkspaceProfile"
+        "404":
+          description: Agent not found
+  /agent-workspace/{agentId}/wallets:
+    get:
+      operationId: getAgentWorkspaceWallets
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Read public wallet addresses for the authenticated owner
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: EVM and Solana addresses; no signing keys
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentWorkspaceWallets"
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Agent not found
+  /agent-workspace/{agentId}/portfolio:
+    get:
+      operationId: getAgentWorkspacePortfolio
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Read current native-asset balances from verified public RPCs
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Current native balances; fiat values remain unknown without verified pricing
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/AgentWorkspacePortfolio"
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Agent not found
+  /agent-workspace/{agentId}/transfers:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listAgentTransfers
+      tags: [agent-workspace]
+      responses:
+        "200":
+          description: Recent owner-approved native transfers
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/AgentTransfer" } }
+    post:
+      operationId: previewAgentTransfer
+      tags: [agent-workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeTransferInput" }
+      responses:
+        "201":
+          description: Simulated transfer awaiting explicit approval
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentTransfer" }
+  /agent-workspace/{agentId}/transfers/{transferId}:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: transferId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getAgentTransfer
+      tags: [agent-workspace]
+      responses:
+        "200":
+          description: Current transfer and verified receipt state
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentTransfer" }
+    delete:
+      operationId: cancelAgentTransfer
+      tags: [agent-workspace]
+      responses:
+        "200":
+          description: Unsigned preview cancelled without a network action
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentTransfer" }
+  /agent-workspace/{agentId}/transfers/{transferId}/confirm:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: transferId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: confirmAgentTransfer
+      tags: [agent-workspace]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NativeTransferApproval" }
+      responses:
+        "200":
+          description: Signed transaction submitted or awaiting safe rebroadcast
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentTransfer" }
+  /agent-workspace/{agentId}/bridges/catalog:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getAgentBridgeCatalog
+      tags: [agent-workspace]
+      summary: List Relay chains and bridgeable currencies verified from the live catalog
+      responses:
+        "200":
+          description: Current supported chains and tokens; quote availability is checked separately
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentBridgeCatalog" }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Agent not found
+        "503":
+          description: Relay catalog is temporarily unavailable
+  /agent-workspace/{agentId}/bridges:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listAgentBridges
+      tags: [agent-workspace]
+      summary: List saved owner-approved Relay bridge intents
+      responses:
+        "200":
+          description: Recent bridge quotes and settlement status
+          content:
+            application/json:
+              schema: { type: array, items: { $ref: "#/components/schemas/AgentBridge" } }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Agent not found
+    post:
+      operationId: createAgentBridge
+      tags: [agent-workspace]
+      summary: Request a live Relay quote for an owner-controlled bridge
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentBridgeInput" }
+      responses:
+        "201":
+          description: Quote validated and saved for explicit approval; the current step is simulated again before signing
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentBridge" }
+        "400":
+          description: Invalid or unsupported source/destination asset selection
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Agent or supported asset not found
+        "409":
+          description: Relay route is unsupported, stale, or failed transaction validation
+        "429":
+          description: Too many bridge quote requests
+        "503":
+          description: Relay API key or live quote service is unavailable
+  /agent-workspace/{agentId}/bridges/{bridgeId}:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: bridgeId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getAgentBridge
+      tags: [agent-workspace]
+      summary: Refresh Relay source transaction and destination settlement status
+      responses:
+        "200":
+          description: Current bridge state and source/destination transaction hashes
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentBridge" }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Bridge intent not found
+    delete:
+      operationId: cancelAgentBridge
+      tags: [agent-workspace]
+      summary: Cancel a bridge quote before any transaction is signed
+      responses:
+        "200":
+          description: Unsigned bridge quote cancelled without a network action
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentBridge" }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Bridge intent not found
+        "409":
+          description: Bridge has already entered signing or settlement
+  /agent-workspace/{agentId}/bridges/{bridgeId}/confirm:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: bridgeId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: confirmAgentBridge
+      tags: [agent-workspace]
+      summary: Explicitly approve and submit the current bridge transaction step
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentBridgeApproval" }
+      responses:
+        "200":
+          description: Owner-approved source transaction submitted or awaiting safe rebroadcast
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentBridge" }
+        "400":
+          description: Explicit approval is required
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Bridge intent not found
+        "409":
+          description: Quote expired, route validation failed, or another step is pending
+  /agent-workspace/{agentId}/uniswap/positions:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listAgentUniswapPositions
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: List this agent's tracked Uniswap v3 and v4 positions
+      responses:
+        "200":
+          description: Positions opened through this workspace
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AgentUniswapPosition" }
+        "401":
+          description: Workspace session is missing or expired
+  /agent-workspace/{agentId}/uniswap/intents:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listAgentUniswapIntents
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: List recent Uniswap transaction intents
+      responses:
+        "200":
+          description: Recent transaction previews and submission states
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AgentUniswapIntent" }
+        "401":
+          description: Workspace session is missing or expired
+    post:
+      operationId: prepareAgentUniswapIntent
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Prepare and simulate a Uniswap v3 or v4 action
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentUniswapIntentInput" }
+      responses:
+        "201":
+          description: Simulated transaction awaiting owner approval
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentUniswapIntent" }
+        "400":
+          description: Invalid or unsupported action, token, pool, or risk limit
+        "401":
+          description: Workspace session is missing or expired
+        "409":
+          description: Chain mismatch, stale quote, missing approval, or failed simulation
+        "503":
+          description: Uniswap API key or verified deployment is unavailable
+  /agent-workspace/{agentId}/uniswap/intents/{intentId}:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: intentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getAgentUniswapIntent
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Read a Uniswap intent and verified receipt state
+      responses:
+        "200":
+          description: Intent state and receipt status
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentUniswapIntent" }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Intent not found
+  /agent-workspace/{agentId}/uniswap/intents/{intentId}/confirm:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: intentId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: confirmAgentUniswapIntent
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Approve, sign, and submit a prepared Uniswap transaction
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentUniswapIntentApproval" }
+      responses:
+        "200":
+          description: Only the explicitly approved current step is signed and submitted
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentUniswapIntent" }
+        "401":
+          description: Workspace session is missing or expired
+        "409":
+          description: Intent expired, network changed, or signing was refused
+  /agent-workspace/{agentId}/uniswap/positions/{positionId}/automation:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: positionId, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      operationId: updateAgentUniswapAutomation
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Set explicit automatic rebalancing and risk limits
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentUniswapAutomationInput" }
+      responses:
+        "200":
+          description: Saved automation policy; disabled by default unless explicitly enabled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentUniswapPosition" }
+        "400":
+          description: Invalid automation threshold or risk limit
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Position not found
+  /agent-workspace/{agentId}/solana-defi/tokens:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: searchAgentSolanaDefiTokens
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Search Jupiter for verified Solana token metadata
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SolanaDefiTokenSearchInput" }
+      responses:
+        "201":
+          description: Provider-verified token metadata
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SolanaDefiToken" }
+        "401":
+          description: Workspace session is missing or expired
+        "429":
+          description: Jupiter keyless search rate limit reached
+  /agent-workspace/{agentId}/solana-defi/pools:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: searchAgentSolanaDefiPools
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Search provider-verified Orca or Meteora DLMM pools
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SolanaDefiPoolSearchInput" }
+      responses:
+        "201":
+          description: Pools verified against provider metadata and on-chain program ownership
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SolanaDefiPool" }
+        "401":
+          description: Workspace session is missing or expired
+        "503":
+          description: Pool provider could not be verified
+  /agent-workspace/{agentId}/solana-defi/positions:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listAgentSolanaDefiPositions
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: List tracked Orca and Meteora DLMM positions
+      responses:
+        "200":
+          description: Owner positions opened through this dashboard with live on-chain state
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SolanaDefiPosition" }
+        "401":
+          description: Workspace session is missing or expired
+  /agent-workspace/{agentId}/solana-defi/intents:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listAgentSolanaDefiIntents
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: List recent Solana swap and liquidity intents
+      responses:
+        "200":
+          description: Recent previews and transaction states
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/SolanaDefiIntent" }
+        "401":
+          description: Workspace session is missing or expired
+    post:
+      operationId: prepareAgentSolanaDefiIntent
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Prepare and simulate one Solana swap or liquidity transaction
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SolanaDefiIntentInput" }
+      responses:
+        "201":
+          description: Simulated transaction preview awaiting one explicit owner approval
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SolanaDefiIntent" }
+        "400":
+          description: Unsupported asset, pool, action, or risk limit
+        "401":
+          description: Workspace session is missing or expired
+        "409":
+          description: Stale quote, failed simulation, invalid pool, or pending transaction
+        "429":
+          description: Provider rate limit reached
+        "503":
+          description: Required Solana RPC or provider is unavailable
+  /agent-workspace/{agentId}/solana-defi/intents/{intentId}:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: intentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getAgentSolanaDefiIntent
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Read a Solana intent and finalized chain receipt
+      responses:
+        "200":
+          description: Intent state; only finalized RPC data confirms completion
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SolanaDefiIntent" }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Intent not found
+    delete:
+      operationId: cancelAgentSolanaDefiIntent
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Cancel an unsigned Solana transaction preview
+      responses:
+        "200":
+          description: Unsigned preview cancelled
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SolanaDefiIntent" }
+        "409":
+          description: A signed or submitted transaction cannot be cancelled
+  /agent-workspace/{agentId}/solana-defi/intents/{intentId}/confirm:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: intentId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: confirmAgentSolanaDefiIntent
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Explicitly approve, sign, and submit one prepared transaction
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SolanaDefiIntentApproval" }
+      responses:
+        "200":
+          description: Signed transaction submitted or awaiting safe rebroadcast
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SolanaDefiIntent" }
+        "401":
+          description: Workspace session is missing or expired
+        "409":
+          description: Intent expired, simulation is no longer valid, or signing was refused
+  /agent-workspace/{agentId}/hyperliquid:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getAgentHyperliquidDashboard
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Read Hyperliquid markets, account state, positions, orders, and risk policy
+      responses:
+        "200":
+          description: Live Hyperliquid dashboard data with the active environment
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentHyperliquidDashboard" }
+        "401":
+          description: Owner session is missing or expired
+        "404":
+          description: Agent not found
+        "503":
+          description: Hyperliquid information service is unavailable
+  /agent-workspace/{agentId}/hyperliquid/settings:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    patch:
+      operationId: updateAgentHyperliquidSettings
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Save bounded Hyperliquid risk limits and environment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentHyperliquidSettingsInput" }
+      responses:
+        "200":
+          description: Saved perps risk policy
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentHyperliquidSettings" }
+        "400":
+          description: Invalid risk limit or environment
+        "401":
+          description: Owner session is missing or expired
+        "409":
+          description: Mainnet is unavailable outside production
+  /agent-workspace/{agentId}/hyperliquid/connect:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: connectAgentHyperliquid
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Create and owner-approve an encrypted Hyperliquid API wallet
+      responses:
+        "200":
+          description: API wallet approval verified from Hyperliquid
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentHyperliquidConnection" }
+        "401":
+          description: Owner session is missing or expired
+        "403":
+          description: Perpetual trading permission is not enabled
+        "409":
+          description: The agent wallet is not ready or the account needs testnet activation
+        "503":
+          description: Hyperliquid approval could not be verified
+  /agent-workspace/{agentId}/hyperliquid/intents:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: listAgentHyperliquidIntents
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: List recent Hyperliquid order previews and exchange states
+      responses:
+        "200":
+          description: Recent owner-approved perps intents
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AgentHyperliquidIntent" }
+        "401":
+          description: Owner session is missing or expired
+    post:
+      operationId: createAgentHyperliquidIntent
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Prepare a bounded open, close, modify, or cancel action
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentHyperliquidIntentInput" }
+      responses:
+        "201":
+          description: Freshly priced risk-checked action waiting for owner approval
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentHyperliquidIntent" }
+        "400":
+          description: Invalid action, market, price, size, or risk limit
+        "401":
+          description: Owner session is missing or expired
+        "403":
+          description: Perpetual trading permission is not enabled
+        "409":
+          description: Account is not connected, price is stale, or exposure exceeds policy
+        "429":
+          description: Per-agent action limit reached
+        "503":
+          description: Hyperliquid state could not be verified
+  /agent-workspace/{agentId}/hyperliquid/intents/{intentId}:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: intentId, in: path, required: true, schema: { type: string, format: uuid } }
+    get:
+      operationId: getAgentHyperliquidIntent
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Read an order intent and its current exchange state
+      responses:
+        "200":
+          description: Intent details without signing secrets
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentHyperliquidIntent" }
+        "401":
+          description: Owner session is missing or expired
+        "404":
+          description: Intent not found
+  /agent-workspace/{agentId}/hyperliquid/intents/{intentId}/confirm:
+    parameters:
+      - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      - { name: intentId, in: path, required: true, schema: { type: string, format: uuid } }
+    post:
+      operationId: confirmAgentHyperliquidIntent
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Explicitly approve and submit one current bounded order action
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentHyperliquidIntentApproval" }
+      responses:
+        "200":
+          description: Order state from Hyperliquid or safe retry state for the same signed action
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentHyperliquidIntent" }
+        "400":
+          description: Explicit owner approval is required
+        "401":
+          description: Owner session is missing or expired
+        "403":
+          description: Perpetual trading permission is not enabled
+        "404":
+          description: Intent not found
+        "409":
+          description: Preview expired, approval wallet is unavailable, or live risk checks changed
+  /agent-workspace/{agentId}/conversations:
+    get:
+      operationId: listAgentConversations
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: List the owner’s conversations for one agent
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Recent conversations
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AgentConversation" }
+        "401":
+          description: Workspace session is missing or expired
+    post:
+      operationId: createAgentConversation
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Create a conversation for one agent
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateAgentConversationInput" }
+      responses:
+        "201":
+          description: Conversation created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentConversation" }
+        "401":
+          description: Workspace session is missing or expired
+  /agent-workspace/{agentId}/conversations/{conversationId}:
+    get:
+      operationId: getAgentConversation
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Read a conversation and its saved messages
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: conversationId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "200":
+          description: Conversation history
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentConversationDetail" }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Conversation not found
+    patch:
+      operationId: updateAgentConversation
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Rename one of the owner's conversations
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: conversationId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentConversationUpdate" }
+      responses:
+        "200":
+          description: Renamed conversation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentConversation" }
+        "400":
+          description: Invalid conversation title
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Conversation not found
+    delete:
+      operationId: deleteAgentConversation
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Delete a conversation and its messages
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: conversationId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      responses:
+        "204":
+          description: Conversation deleted
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Conversation not found
+  /agent-workspace/{agentId}/conversations/{conversationId}/messages:
+    post:
+      operationId: sendAgentMessage
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Save a user message and return the agent’s response
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: conversationId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SendAgentMessageInput" }
+      responses:
+        "200":
+          description: Persisted assistant response
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentMessage" }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Conversation not found
+        "409":
+          description: This request is already being processed
+        "503":
+          description: The selected intelligence provider is unavailable
+  /agent-workspace/{agentId}/conversations/{conversationId}/messages/stream:
+    post:
+      operationId: streamAgentMessage
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Stream a saved user message and the agent response
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: conversationId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SendAgentMessageInput" }
+      responses:
+        "200":
+          description: Server-sent events carrying response chunks and a final persisted message
+          content:
+            text/event-stream:
+              schema: { type: string }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Conversation not found
+        "409":
+          description: This request is already being processed
+        "503":
+          description: The selected intelligence provider is unavailable
+  /agent-workspace/{agentId}/conversations/{conversationId}/attachments/upload-url:
+    post:
+      operationId: createAgentChatAttachmentUpload
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Create a private upload URL for one chat attachment
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: conversationId, in: path, required: true, schema: { type: integer, minimum: 1 } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CreateAgentChatAttachmentUploadInput" }
+      responses:
+        "201":
+          description: Private upload URL and agent-scoped object path
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentChatAttachmentUploadResult" }
+        "400":
+          description: Unsupported file type or size
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Conversation not found
+        "503":
+          description: Private attachment storage is unavailable
+  /agent-workspace/{agentId}/session:
+    delete:
+      operationId: revokeAgentWorkspaceSession
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Revoke the current standalone workspace session
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Session revoked
+        "401":
+          description: Workspace session is missing or expired
+  /agent-workspace/{agentId}/strategies:
+    get:
+      operationId: listAgentStrategies
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: List saved strategies for one agent
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Saved strategy drafts
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AgentStrategy" }
+        "401":
+          description: Workspace session is missing or expired
+    post:
+      operationId: createAgentStrategy
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Save a strategy draft
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentStrategyInput" }
+      responses:
+        "201":
+          description: Saved strategy draft
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentStrategy" }
+        "401":
+          description: Workspace session is missing or expired
+  /agent-workspace/{agentId}/strategies/{strategyId}:
+    patch:
+      operationId: updateAgentStrategy
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Update a saved strategy draft
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: strategyId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentStrategyUpdate" }
+      responses:
+        "200":
+          description: Updated strategy draft
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentStrategy" }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Strategy not found
+    delete:
+      operationId: deleteAgentStrategy
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Delete a saved strategy draft
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: strategyId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Strategy deleted
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Strategy not found
+  /agent-workspace/{agentId}/automations:
+    get:
+      operationId: listAgentAutomations
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: List saved automations for one agent
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Saved automations and actual run state
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AgentAutomation" }
+        "401":
+          description: Workspace session is missing or expired
+    post:
+      operationId: createAgentAutomation
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Save a paused automation
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentAutomationInput" }
+      responses:
+        "201":
+          description: Saved automation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentAutomation" }
+        "401":
+          description: Workspace session is missing or expired
+  /agent-workspace/{agentId}/automations/{automationId}:
+    patch:
+      operationId: updateAgentAutomation
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Update or pause an automation
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: automationId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentAutomationUpdate" }
+      responses:
+        "200":
+          description: Updated automation
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentAutomation" }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Automation not found
+    delete:
+      operationId: deleteAgentAutomation
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Delete an automation
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: automationId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Automation deleted
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Automation not found
+  /agent-workspace/{agentId}/activity:
+    get:
+      operationId: listAgentActivity
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Read the agent’s actual activity timeline
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Activity records
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentActivityPage" }
+        "401":
+          description: Workspace session is missing or expired
+  /agent-workspace/{agentId}/secrets/rotate:
+    post:
+      operationId: rotateAgentWorkspaceSecrets
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Rewrap an agent’s encrypted credentials with the active key
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: Rotation result without secret material
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentSecretRotationResult" }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Agent not found
+        "503":
+          description: Current and previous encryption keys are not configured
+  /agent-workspace/{agentId}/mcp-tokens:
+    get:
+      operationId: listAgentMcpTokens
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: List MCP tokens without returning token values
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "200":
+          description: MCP token metadata
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AgentMcpToken" }
+        "401":
+          description: Workspace session is missing or expired
+    post:
+      operationId: createAgentMcpToken
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Issue a scoped expiring MCP bearer token
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentMcpTokenInput" }
+      responses:
+        "201":
+          description: Token metadata and one-time token value
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentMcpTokenCreated" }
+        "401":
+          description: Workspace session is missing or expired
+  /agent-workspace/{agentId}/mcp-tokens/{tokenId}:
+    delete:
+      operationId: revokeAgentMcpToken
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Revoke an MCP bearer token
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: tokenId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "204":
+          description: Token revoked
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: MCP token not found
+  /agent-workspace/{agentId}/mcp-tokens/{tokenId}/rotate:
+    post:
+      operationId: rotateAgentMcpToken
+      tags: [agent-workspace]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Atomically replace an active MCP token
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: tokenId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        "201":
+          description: Replacement token metadata and one-time token value
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentMcpTokenCreated" }
+        "401":
+          description: Workspace session is missing or expired
+        "404":
+          description: Active MCP token not found
+  /mcp/{agentId}:
+    post:
+      operationId: handleAgentMcpRequest
+      tags: [agent-mcp]
+      security: [{ agentWorkspaceBearer: [] }]
+      summary: Handle a stateless MCP Streamable HTTP request
+      parameters:
+        - { name: agentId, in: path, required: true, schema: { type: string, format: uuid } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AgentMcpRequest" }
+      responses:
+        "200":
+          description: JSON-RPC response
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AgentMcpResponse" }
+        "401":
+          description: Token is missing, expired, or revoked
+        "429":
+          description: Token rate limit exceeded
+components:
+  securitySchemes:
+    agentWorkspaceBearer:
+      type: http
+      scheme: bearer
+  schemas:
+    NativeTransferInput:
+      type: object
+      required: [networkId, recipient, amount]
+      properties:
+        networkId: { type: string, enum: [ethereum, base, bnb-smart-chain, robinhood-chain, elysium, solana] }
+        recipient: { type: string, minLength: 32, maxLength: 64 }
+        amount: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 40 }
+    NativeTransferApproval:
+      type: object
+      required: [approved]
+      properties:
+        approved: { type: boolean, enum: [true] }
+    AgentTransfer:
+      type: object
+      required: [id, networkId, networkName, symbol, sender, recipient, amount, maximumFee, status, transactionHash, error, expiresAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        networkId: { type: string }
+        networkName: { type: string }
+        symbol: { type: string }
+        sender: { type: string }
+        recipient: { type: string }
+        amount: { type: string }
+        maximumFee: { type: string }
+        status: { type: string, enum: [preview, signed, submitted, confirmed, failed, expired, cancelled] }
+        transactionHash: { type: [string, "null"] }
+        error: { type: [string, "null"] }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    AgentBridgeInput:
+      type: object
+      additionalProperties: false
+      required: [requestKey, originNetworkId, destinationNetworkId, originCurrency, destinationCurrency, amount, slippageBps]
+      properties:
+        requestKey: { type: string, format: uuid, description: Idempotency key retained when retrying the same quote request }
+        originNetworkId: { type: string, enum: [ethereum, base, bnb-smart-chain, robinhood-chain, elysium, solana] }
+        destinationNetworkId: { type: string, enum: [ethereum, base, bnb-smart-chain, robinhood-chain, elysium, solana] }
+        originCurrency: { type: string, minLength: 1, maxLength: 64 }
+        destinationCurrency: { type: string, minLength: 1, maxLength: 64 }
+        amount: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 48 }
+        slippageBps: { type: integer, minimum: 1, maximum: 200 }
+    AgentBridgeApproval:
+      type: object
+      additionalProperties: false
+      required: [approved]
+      properties:
+        approved: { type: boolean, enum: [true] }
+    AgentBridgeAsset:
+      type: object
+      required: [address, symbol, name, decimals]
+      properties:
+        address: { type: string }
+        symbol: { type: string }
+        name: { type: string }
+        decimals: { type: integer }
+    AgentBridgeCatalogToken:
+      allOf:
+        - $ref: "#/components/schemas/AgentBridgeAsset"
+        - type: object
+          required: [verified]
+          properties:
+            verified: { type: boolean }
+    AgentBridgeCatalogChain:
+      type: object
+      required: [networkId, chainId, name, vmType, disabled, statusMessage, tokens]
+      properties:
+        networkId: { type: string }
+        chainId: { type: integer }
+        name: { type: string }
+        vmType: { type: string }
+        disabled: { type: boolean }
+        statusMessage: { type: [string, "null"] }
+        tokens:
+          type: array
+          items: { $ref: "#/components/schemas/AgentBridgeCatalogToken" }
+    AgentBridgeCatalog:
+      type: object
+      required: [chains, fetchedAt]
+      properties:
+        chains:
+          type: array
+          items: { $ref: "#/components/schemas/AgentBridgeCatalogChain" }
+        fetchedAt: { type: string, format: date-time }
+    AgentBridgeFee:
+      type: object
+      required: [label, currency, amount, amountUsd]
+      properties:
+        label: { type: string }
+        currency: { type: string }
+        amount: { type: string }
+        amountUsd: { type: [string, "null"] }
+    AgentBridgeStep:
+      type: object
+      required: [index, id, action, description, status, chainId, transactionHash]
+      properties:
+        index: { type: integer }
+        id: { type: string }
+        action: { type: string }
+        description: { type: string }
+        status: { type: string, enum: [awaiting_approval, submitted, confirmed, failed] }
+        chainId: { type: integer }
+        transactionHash: { type: [string, "null"] }
+    AgentBridge:
+      type: object
+      required: [id, requestKey, relayRequestId, originNetworkId, originChainId, destinationNetworkId, destinationChainId, sender, recipient, originAsset, destinationAsset, amountIn, amountOutExpected, amountOutMinimum, fees, timeEstimateSeconds, status, currentStepIndex, steps, sourceTransactionHashes, destinationTransactionHashes, error, quoteExpiresAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        requestKey: { type: string, format: uuid }
+        relayRequestId: { type: string }
+        originNetworkId: { type: string }
+        originChainId: { type: integer }
+        destinationNetworkId: { type: string }
+        destinationChainId: { type: integer }
+        sender: { type: string }
+        recipient: { type: string }
+        originAsset: { $ref: "#/components/schemas/AgentBridgeAsset" }
+        destinationAsset: { $ref: "#/components/schemas/AgentBridgeAsset" }
+        amountIn: { type: string }
+        amountOutExpected: { type: string }
+        amountOutMinimum: { type: string }
+        fees:
+          type: array
+          items: { $ref: "#/components/schemas/AgentBridgeFee" }
+        timeEstimateSeconds: { type: [integer, "null"] }
+        status: { type: string, enum: [awaiting_approval, submitted, source_confirmed, settling, confirmed, failed, refunded, expired, cancelled, recovery_required] }
+        currentStepIndex: { type: integer }
+        steps:
+          type: array
+          items: { $ref: "#/components/schemas/AgentBridgeStep" }
+        sourceTransactionHashes:
+          type: array
+          items: { type: string }
+        destinationTransactionHashes:
+          type: array
+          items: { type: string }
+        relayStatus: { type: [string, "null"] }
+        error: { type: [string, "null"] }
+        quoteExpiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    AgentUniswapIntentInput:
+      type: object
+      required: [networkId, protocol, action]
+      properties:
+        networkId: { type: string, enum: [ethereum, base, bnb-smart-chain, robinhood-chain, elysium] }
+        protocol: { type: string, enum: [V3, V4] }
+        action: { type: string, enum: [swap, create, increase, decrease, claim_fees] }
+        tokenIn: { type: string, maxLength: 42 }
+        tokenOut: { type: string, maxLength: 42 }
+        amount: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 48 }
+        token0Address: { type: string, maxLength: 42 }
+        token1Address: { type: string, maxLength: 42 }
+        amount0: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 48 }
+        amount1: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 48 }
+        tokenId: { type: string, pattern: '^[0-9]{1,78}$' }
+        feeTier: { type: integer, enum: [100, 500, 2500, 3000, 10000] }
+        minPrice: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 48 }
+        maxPrice: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 48 }
+        independentTokenAddress: { type: string, maxLength: 42 }
+        independentAmount: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 48 }
+        decreasePercent: { type: integer, minimum: 1, maximum: 100 }
+        slippagePercent: { type: number, minimum: 0.1, maximum: 2 }
+        maxPriceImpactPercent: { type: number, minimum: 0.1, maximum: 5 }
+    AgentUniswapIntentApproval:
+      type: object
+      required: [approved]
+      properties:
+        approved: { type: boolean, enum: [true] }
+    AgentUniswapIntent:
+      type: object
+      required: [id, networkId, protocol, action, status, sender, context, transaction, maximumFee, transactionHash, error, expiresAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        networkId: { type: string }
+        protocol: { type: string, enum: [V3, V4] }
+        action: { type: string, enum: [swap, create, increase, decrease, claim_fees, approval, rebalance] }
+        status: { type: string, enum: [preview, signed, submitted, confirmed, failed, expired, cancelled] }
+        sender: { type: string }
+        context: { type: object, additionalProperties: true }
+        transaction: { type: object, additionalProperties: { type: string } }
+        maximumFee: { type: string }
+        transactionHash: { type: ["string", "null"] }
+        error: { type: ["string", "null"] }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    AgentUniswapPosition:
+      type: object
+      required: [id, networkId, protocol, tokenId, poolReference, token0Address, token1Address, feeTier, token0Decimals, token1Decimals, tickLower, tickUpper, entryTick, entrySqrtRatioX96, liquidity, status, autoRebalanceEnabled, takeProfitPercent, stopLossPercent, maxSlippagePercent, maxGasFee, maxRebalanceValue, rangeWidthBps, cooldownHours, dailyRebalanceLimit, lastObservedTick, lastObservedPnlPercent, lastObservedAt, lastAutomationError, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        networkId: { type: string }
+        protocol: { type: string, enum: [V3, V4] }
+        tokenId: { type: string }
+        poolReference: { type: string }
+        token0Address: { type: string }
+        token1Address: { type: string }
+        feeTier: { type: ["integer", "null"] }
+        token0Decimals: { type: ["integer", "null"] }
+        token1Decimals: { type: ["integer", "null"] }
+        tickLower: { type: ["integer", "null"] }
+        tickUpper: { type: ["integer", "null"] }
+        entryTick: { type: ["integer", "null"] }
+        entrySqrtRatioX96: { type: ["string", "null"] }
+        liquidity: { type: ["string", "null"] }
+        status: { type: string, enum: [active, closed] }
+        autoRebalanceEnabled: { type: boolean }
+        takeProfitPercent: { type: ["number", "null"] }
+        stopLossPercent: { type: ["number", "null"] }
+        maxSlippagePercent: { type: number }
+        maxGasFee: { type: ["string", "null"] }
+        maxRebalanceValue: { type: ["string", "null"] }
+        rangeWidthBps: { type: ["integer", "null"] }
+        cooldownHours: { type: integer }
+        dailyRebalanceLimit: { type: integer }
+        lastObservedTick: { type: ["integer", "null"] }
+        lastObservedPnlPercent: { type: ["number", "null"] }
+        lastObservedAt: { type: ["string", "null"], format: date-time }
+        lastAutomationError: { type: ["string", "null"] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AgentUniswapAutomationInput:
+      type: object
+      required: [enabled, takeProfitPercent, stopLossPercent, maxSlippagePercent, maxGasFee, maxRebalanceValue, rangeWidthBps, cooldownHours, dailyRebalanceLimit]
+      properties:
+        enabled: { type: boolean }
+        takeProfitPercent: { type: number, minimum: 0.1, maximum: 100 }
+        stopLossPercent: { type: number, minimum: 0.1, maximum: 100 }
+        maxSlippagePercent: { type: number, minimum: 0.1, maximum: 2 }
+        maxGasFee: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 40 }
+        maxRebalanceValue: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 48 }
+        rangeWidthBps: { type: integer, minimum: 20, maximum: 5000 }
+        cooldownHours: { type: integer, minimum: 1, maximum: 168 }
+        dailyRebalanceLimit: { type: integer, minimum: 1, maximum: 5 }
+    SolanaDefiToken:
+      type: object
+      required: [mint, name, symbol, decimals, logoUrl, verified, organicScore, suspicious]
+      properties:
+        mint: { type: string }
+        name: { type: string }
+        symbol: { type: string }
+        decimals: { type: integer, minimum: 0, maximum: 18 }
+        logoUrl: { type: ["string", "null"], format: uri }
+        verified: { type: boolean }
+        organicScore: { type: ["number", "null"], minimum: 0, maximum: 100 }
+        suspicious: { type: boolean }
+    SolanaDefiTokenSearchInput:
+      type: object
+      required: [query]
+      properties:
+        query: { type: string, minLength: 1, maxLength: 80 }
+    SolanaDefiPoolSearchInput:
+      type: object
+      required: [protocol, query]
+      properties:
+        protocol: { type: string, enum: [orca, meteora] }
+        query: { type: string, minLength: 1, maxLength: 80 }
+    SolanaDefiPool:
+      type: object
+      required: [protocol, address, tokenA, tokenB, feeRate, tvlUsd]
+      properties:
+        protocol: { type: string, enum: [orca, meteora] }
+        address: { type: string }
+        tokenA: { $ref: "#/components/schemas/SolanaDefiToken" }
+        tokenB: { $ref: "#/components/schemas/SolanaDefiToken" }
+        feeRate: { type: ["number", "null"] }
+        tvlUsd: { type: ["number", "null"] }
+    SolanaDefiPosition:
+      type: object
+      required: [id, protocol, poolAddress, positionAddress, tokenA, tokenB, status, tickLower, tickUpper, minBinId, maxBinId, liquidity, fees, lastObservedAt, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        protocol: { type: string, enum: [orca, meteora] }
+        poolAddress: { type: string }
+        positionAddress: { type: string }
+        tokenA: { $ref: "#/components/schemas/SolanaDefiToken" }
+        tokenB: { $ref: "#/components/schemas/SolanaDefiToken" }
+        status: { type: string, enum: [pending, active, closed, failed] }
+        tickLower: { type: ["integer", "null"] }
+        tickUpper: { type: ["integer", "null"] }
+        minBinId: { type: ["integer", "null"] }
+        maxBinId: { type: ["integer", "null"] }
+        liquidity: { type: ["string", "null"] }
+        fees:
+          type: array
+          items:
+            type: object
+            required: [mint, amount]
+            properties:
+              mint: { type: string }
+              amount: { type: string }
+        lastObservedAt: { type: ["string", "null"], format: date-time }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    SolanaDefiIntentInput:
+      type: object
+      required: [protocol, action, slippageBps]
+      properties:
+        protocol: { type: string, enum: [jupiter, orca, meteora] }
+        action: { type: string, enum: [swap, open_position, add_liquidity, remove_liquidity, claim_fees, close_position] }
+        tokenInMint: { type: string, maxLength: 64 }
+        tokenOutMint: { type: string, maxLength: 64 }
+        amount: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 48 }
+        poolAddress: { type: string, maxLength: 64 }
+        positionAddress: { type: string, maxLength: 64 }
+        tokenAAmount: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 48 }
+        tokenBAmount: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 48 }
+        tickLower: { type: integer, minimum: -443636, maximum: 443636 }
+        tickUpper: { type: integer, minimum: -443636, maximum: 443636 }
+        binRange: { type: integer, minimum: 1, maximum: 30 }
+        reduceBps: { type: integer, minimum: 1, maximum: 10000 }
+        slippageBps: { type: integer, minimum: 1, maximum: 200 }
+    SolanaDefiIntentApproval:
+      type: object
+      required: [approved]
+      properties:
+        approved: { type: boolean, enum: [true] }
+    SolanaDefiIntent:
+      type: object
+      required: [id, protocol, action, status, sender, poolAddress, positionAddress, context, maximumFeeLamports, transactionHash, error, expiresAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        protocol: { type: string, enum: [jupiter, orca, meteora] }
+        action: { type: string, enum: [swap, open_position, add_liquidity, remove_liquidity, claim_fees, close_position] }
+        status: { type: string, enum: [preview, signed, submitted, confirmed, failed, expired, cancelled] }
+        sender: { type: string }
+        poolAddress: { type: ["string", "null"] }
+        positionAddress: { type: ["string", "null"] }
+        context: { type: object, additionalProperties: true }
+        maximumFeeLamports: { type: string }
+        transactionHash: { type: ["string", "null"] }
+        error: { type: ["string", "null"] }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+    NetworkCatalogEntry:
+      type: object
+      required: [id, name, chainType, chainId, nativeGasAsset, explorerUrl, status, statusReason, integration, rpc, walletSupport, protocols]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        chainType: { type: string, enum: [evm, solana] }
+        chainId: { type: [string, "null"] }
+        nativeGasAsset: { type: [string, "null"] }
+        explorerUrl: { type: [string, "null"], format: uri }
+        status: { type: string, enum: [available, connected, coming_soon, unsupported] }
+        statusReason: { type: string }
+        integration:
+          $ref: "#/components/schemas/NetworkIntegration"
+        rpc:
+          $ref: "#/components/schemas/NetworkRpcStatus"
+        walletSupport:
+          $ref: "#/components/schemas/NetworkWalletSupport"
+        protocols:
+          type: array
+          items:
+            $ref: "#/components/schemas/NetworkProtocol"
+    NetworkIntegration:
+      type: object
+      required: [implemented, verified]
+      properties:
+        implemented: { type: boolean }
+        verified: { type: boolean }
+    NetworkRpcStatus:
+      type: object
+      required: [configured, verified, connected]
+      properties:
+        configured: { type: boolean }
+        verified: { type: boolean }
+        connected: { type: boolean }
+    NetworkWalletSupport:
+      type: object
+      required: [implemented, verified, addressFormat, signingMechanism]
+      properties:
+        implemented: { type: boolean }
+        verified: { type: boolean }
+        addressFormat: { type: [string, "null"] }
+        signingMechanism: { type: [string, "null"] }
+    NetworkProtocol:
+      type: object
+      required: [id, name, capabilities, implemented, verified]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        capabilities:
+          type: array
+          items: { type: string, enum: [liquidity, perps, swap, bridge] }
+        implemented: { type: boolean }
+        verified: { type: boolean }
+    GithubEventPayload:
+      type: object
+      additionalProperties: true
+    GithubDisconnectInput:
+      type: object
+      required: [csrf]
+      properties:
+        csrf: { type: string, minLength: 40, maxLength: 128 }
+    GithubConnectionStatus:
+      type: object
+      required: [configured, connected, login, avatarUrl, installationId, installationAccount, installationStatus]
+      properties:
+        configured: { type: boolean }
+        connected: { type: boolean }
+        login: { type: [string, "null"] }
+        avatarUrl: { type: [string, "null"], format: uri }
+        installationId: { type: [string, "null"] }
+        installationAccount: { type: [string, "null"] }
+        installationStatus: { type: string }
+    HealthStatus:
+      type: object
+      properties:
+        status:
+          type: string
+      required:
+        - status
+    ReadinessStatus:
+      type: object
+      properties:
+        status:
+          type: string
+          enum: [ready, degraded]
+        checks:
+          type: array
+          items:
+            $ref: "#/components/schemas/ReadinessCheck"
+      required:
+        - status
+        - checks
+    ReadinessCheck:
+      type: object
+      properties:
+        name:
+          type: string
+        status:
+          type: string
+          enum: [ready, not_ready]
+        message:
+          type: string
+      required:
+        - name
+        - status
+        - message
+    AgentDirectoryEntry:
+      type: object
+      properties:
+        id:
+          type: string
+          format: uuid
+        displayName:
+          type: string
+        repositoryUrl:
+          type: string
+          format: uri
+        websiteUrl:
+          type: string
+          format: uri
+        allTimeVolumeUsd:
+          type: ["number", "null"]
+          minimum: 0
+        volumeStatus:
+          type: string
+          enum: [not_started, indexing, partial, complete, unpriced_activity]
+        createdAt:
+          type: string
+          format: date-time
+      required:
+        - id
+        - displayName
+        - repositoryUrl
+        - websiteUrl
+        - allTimeVolumeUsd
+        - volumeStatus
+        - createdAt
+    AgentDirectoryPage:
+      type: object
+      required: [items, page, pageSize, total, totalPages]
+      properties:
+        items:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentDirectoryEntry"
+        page: { type: integer, minimum: 1 }
+        pageSize: { type: integer, const: 15 }
+        total: { type: integer, minimum: 0 }
+        totalPages: { type: integer, minimum: 0 }
+    ManagedAgent:
+      type: object
+      required: [id, name, slug, status, currentStage, repositoryUrl, websiteUrl, allTimeVolumeUsd, volumeStatus, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+        status: { type: string, enum: [draft, provisioning, deployed, failed, suspended] }
+        currentStage: { type: string, enum: [connect_github, configure, create_wallets, create_repository, deploy_pages, verify_site, complete] }
+        repositoryUrl: { type: ["string", "null"], format: uri }
+        websiteUrl: { type: ["string", "null"], format: uri }
+        allTimeVolumeUsd: { type: ["number", "null"], minimum: 0 }
+        volumeStatus: { type: string, enum: [not_started, indexing, partial, complete, unpriced_activity] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    ManagedAgentInput:
+      type: object
+      required: [name, idempotencyKey]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 48 }
+        idempotencyKey: { type: string, minLength: 16, maxLength: 128 }
+        logoUploadId: { type: string, format: uuid }
+    AgentNetworkId:
+      type: string
+      enum: [ethereum, base, bnb-smart-chain, robinhood-chain, elysium, solana]
+    AgentSetupIntelligenceInput:
+      type: object
+      required: [mode]
+      properties:
+        mode: { type: string, enum: [managed, custom] }
+        provider: { type: string, enum: [anthropic, openai, gemini, compatible] }
+        model: { type: string, minLength: 1, maxLength: 120 }
+        apiKey: { type: string, minLength: 1, maxLength: 4096, writeOnly: true }
+        baseUrl: { type: string, format: uri, maxLength: 2048 }
+    AgentDraftSettingsInput:
+      type: object
+      required: [language, strategyMode, riskTolerance, selectedNetworks, intelligence]
+      properties:
+        language: { type: string, enum: [English, Spanish, Japanese, French] }
+        strategyMode: { type: string, enum: [balanced, conservative, active] }
+        riskTolerance: { type: string, enum: [low, medium, high] }
+        selectedNetworks:
+          type: array
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/AgentNetworkId" }
+        intelligence:
+          $ref: "#/components/schemas/AgentSetupIntelligenceInput"
+    AgentDraftInput:
+      type: object
+      required: [name, idempotencyKey, settings]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 48 }
+        idempotencyKey: { type: string, minLength: 16, maxLength: 128 }
+        logoUploadId: { type: string, format: uuid }
+        settings:
+          $ref: "#/components/schemas/AgentDraftSettingsInput"
+    AgentLogoUploadInput:
+      type: object
+      required: [contentType, byteSize]
+      properties:
+        contentType: { type: string, enum: [image/png, image/jpeg, image/webp] }
+        byteSize: { type: integer, minimum: 1, maximum: 2097152 }
+    AgentLogoUpload:
+      type: object
+      required: [uploadId, uploadUrl]
+      properties:
+        uploadId: { type: string, format: uuid }
+        uploadUrl: { type: string, format: uri }
+    ManagementOverview:
+      type: object
+      required: [github, agents, summary]
+      properties:
+        github:
+          $ref: "#/components/schemas/GithubConnectionStatus"
+        agents:
+          type: array
+          items:
+            $ref: "#/components/schemas/ManagedAgent"
+        summary:
+          type: object
+          required: [totalAgents, deployedAgents, activeProvisioning, needsAttention]
+          properties:
+            totalAgents: { type: integer, minimum: 0 }
+            deployedAgents: { type: integer, minimum: 0 }
+            activeProvisioning: { type: integer, minimum: 0 }
+            needsAttention: { type: integer, minimum: 0 }
+    ManagementAnalyticsCategoryCount:
+      type: object
+      required: [category, eventCount]
+      properties:
+        category: { type: string, minLength: 1 }
+        eventCount: { type: integer, minimum: 0 }
+    ManagementAnalyticsRange:
+      type: object
+      required: [days, startDate, endDate]
+      properties:
+        days: { type: integer, enum: [7, 30, 90] }
+        startDate: { type: string, format: date }
+        endDate: { type: string, format: date }
+    ManagementAnalyticsSeriesPoint:
+      type: object
+      required: [date, agentId, agentName, category, eventCount]
+      properties:
+        date: { type: string, format: date }
+        agentId: { type: string, format: uuid }
+        agentName: { type: string }
+        category: { type: string, minLength: 1 }
+        eventCount: { type: integer, minimum: 1 }
+    ManagementAnalyticsAgentSummary:
+      type: object
+      required: [agentId, agentName, eventCount, categories]
+      properties:
+        agentId: { type: string, format: uuid }
+        agentName: { type: string }
+        eventCount: { type: integer, minimum: 0 }
+        categories:
+          type: array
+          items: { $ref: "#/components/schemas/ManagementAnalyticsCategoryCount" }
+    ManagementAnalytics:
+      type: object
+      required: [range, coverage, totalEvents, agents, categories, series]
+      properties:
+        range: { $ref: "#/components/schemas/ManagementAnalyticsRange" }
+        coverage:
+          type: string
+          enum: [saved_events_only]
+          description: Counts only events present in the persisted activity table.
+        totalEvents: { type: integer, minimum: 0 }
+        agents:
+          type: array
+          description: Every owned agent, including agents with no saved events in this range.
+          items: { $ref: "#/components/schemas/ManagementAnalyticsAgentSummary" }
+        categories:
+          type: array
+          items: { $ref: "#/components/schemas/ManagementAnalyticsCategoryCount" }
+        series:
+          type: array
+          description: Non-zero event counts grouped by UTC date, owned agent, and saved category.
+          items: { $ref: "#/components/schemas/ManagementAnalyticsSeriesPoint" }
+    AgentOnboarding:
+      type: object
+      required: [agentId, status, currentStage, events, retryable]
+      properties:
+        agentId: { type: string, format: uuid }
+        status: { type: string, enum: [draft, provisioning, deployed, failed, suspended] }
+        currentStage: { type: string, enum: [connect_github, configure, create_wallets, create_repository, deploy_pages, verify_site, complete] }
+        events:
+          type: array
+          items:
+            type: object
+            required: [stage, status, updatedAt]
+            properties:
+              stage: { type: string }
+              status: { type: string, enum: [pending, running, succeeded, failed, skipped] }
+              message: { type: ["string", "null"] }
+              updatedAt: { type: string, format: date-time }
+        retryable: { type: boolean }
+        errorMessage: { type: ["string", "null"] }
+    AgentReadmePublishResult:
+      type: object
+      required: [updated, agentReference, message]
+      properties:
+        updated: { type: boolean }
+        agentReference: { type: string, pattern: "^[A-Z]{3}-[0-9]{3}$" }
+        message: { type: string }
+    AgentWorkspaceReleaseStatus:
+      type: object
+      required: [agentId, installedVersion, latestVersion, updateAvailable, deploymentStatus, message]
+      properties:
+        agentId: { type: string, format: uuid }
+        installedVersion: { type: ["string", "null"], pattern: "^[a-f0-9]{16}$" }
+        latestVersion: { type: string, pattern: "^[a-f0-9]{16}$" }
+        updateAvailable: { type: boolean }
+        deploymentStatus: { type: string, enum: [current, deployment_pending, legacy, unverified] }
+        message: { type: ["string", "null"] }
+    AgentWorkspaceUpgradeResult:
+      type: object
+      required: [agentId, updated, verified, installedVersion, message]
+      properties:
+        agentId: { type: string, format: uuid }
+        updated: { type: boolean }
+        verified: { type: boolean }
+        installedVersion: { type: string, pattern: "^[a-f0-9]{16}$" }
+        message: { type: string }
+    AgentSettings:
+      type: object
+      required: [agentId, intelligence, language, strategyMode, riskTolerance, permissions, selectedNetworks, networks]
+      properties:
+        agentId: { type: string, format: uuid }
+        intelligence:
+          $ref: "#/components/schemas/AgentIntelligenceStatus"
+        language: { type: string, minLength: 2, maxLength: 16 }
+        strategyMode: { type: string, enum: [balanced, conservative, active] }
+        riskTolerance: { type: string, enum: [low, medium, high] }
+        permissions:
+          type: array
+          items: { type: string, enum: [swap_and_bridge, liquidity_management, perpetual_trading, automation] }
+        selectedNetworks:
+          type: array
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/AgentNetworkId" }
+        networks:
+          type: array
+          items:
+            $ref: "#/components/schemas/AgentRpcStatus"
+    AgentSettingsUpdate:
+      type: object
+      properties:
+        language: { type: string, minLength: 2, maxLength: 16 }
+        strategyMode: { type: string, enum: [balanced, conservative, active] }
+        riskTolerance: { type: string, enum: [low, medium, high] }
+        permissions:
+          type: array
+          items: { type: string, enum: [swap_and_bridge, liquidity_management, perpetual_trading, automation] }
+        selectedNetworks:
+          type: array
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/AgentNetworkId" }
+    AgentIntelligenceUpdate:
+      type: object
+      required: [mode]
+      properties:
+        mode: { type: string, enum: [managed, custom] }
+        provider: { type: string, enum: [anthropic, openai, gemini, compatible] }
+        model: { type: string, minLength: 1, maxLength: 120 }
+        apiKey: { type: string, minLength: 1, maxLength: 4096 }
+        baseUrl: { type: string, format: uri, maxLength: 2048 }
+    AgentIntelligenceStatus:
+      type: object
+      required: [mode, provider, model, credentialConfigured]
+      properties:
+        mode: { type: string, enum: [managed, custom] }
+        provider: { type: ["string", "null"], enum: [anthropic, openai, gemini, compatible, null] }
+        model: { type: string }
+        credentialConfigured: { type: boolean }
+    AgentIntelligenceTest:
+      type: object
+      required: [ok, provider, model, latencyMs, error]
+      properties:
+        ok: { type: boolean }
+        provider: { type: string, enum: [selfonom, anthropic, openai, gemini, compatible] }
+        model: { type: string }
+        latencyMs: { type: ["integer", "null"], minimum: 0 }
+        error: { type: ["string", "null"] }
+    AgentRpcInput:
+      type: object
+      required: [url]
+      properties:
+        url: { type: string, format: uri, minLength: 12, maxLength: 2048 }
+        apiKey: { type: string, minLength: 1, maxLength: 4096 }
+    AgentRpcStatus:
+      type: object
+      required: [networkId, configured, verified, source, endpointLabel]
+      properties:
+        networkId: { type: string }
+        configured: { type: boolean }
+        verified: { type: boolean }
+        source: { type: string, enum: [selfonom, custom] }
+        endpointLabel: { type: ["string", "null"] }
+    AgentRpcTest:
+      type: object
+      required: [networkId, reachable, verified, chainId, latencyMs, error]
+      properties:
+        networkId: { type: string }
+        reachable: { type: boolean }
+        verified: { type: boolean }
+        chainId: { type: ["string", "null"] }
+        latencyMs: { type: ["integer", "null"], minimum: 0 }
+        error: { type: ["string", "null"] }
+    AgentWorkspaceProfile:
+      type: object
+      required: [id, name, slug, ownerLogin, repositoryUrl, websiteUrl]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string }
+        slug: { type: string }
+        ownerLogin: { type: string }
+        repositoryUrl: { type: ["string", "null"], format: uri }
+        websiteUrl: { type: ["string", "null"], format: uri }
+    AgentWorkspaceWallets:
+      type: object
+      required: [evmAddress, solanaAddress]
+      properties:
+        evmAddress: { type: ["string", "null"] }
+        solanaAddress: { type: ["string", "null"] }
+    AgentWorkspacePortfolio:
+      type: object
+      required: [totalUsd, valuationStatus, assets]
+      properties:
+        totalUsd: { type: ["number", "null"], minimum: 0 }
+        valuationStatus:
+          type: string
+          enum: [unavailable, unpriced, complete]
+          description: "complete is valid only when the full supported portfolio inventory and all USD prices are verified; partial or unpriced coverage must not be reported as complete."
+        assets:
+          type: array
+          items: { $ref: "#/components/schemas/AgentWorkspacePortfolioAsset" }
+    AgentWorkspacePortfolioAsset:
+      type: object
+      required: [networkId, networkName, symbol, address, balance, usdValue, status, error]
+      properties:
+        networkId: { type: string }
+        networkName: { type: string }
+        symbol: { type: string }
+        address: { type: ["string", "null"] }
+        balance: { type: ["string", "null"] }
+        usdValue: { type: ["number", "null"], minimum: 0 }
+        status: { type: string, enum: [available, wallet_missing, rpc_unavailable] }
+        error: { type: ["string", "null"] }
+    AgentConversation:
+      type: object
+      required: [id, agentId, title, createdAt, updatedAt]
+      properties:
+        id: { type: integer, minimum: 1 }
+        agentId: { type: string, format: uuid }
+        title: { type: string }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AgentMessage:
+      type: object
+      required: [id, conversationId, role, content, toolName, requestId, deliveryStatus, attachments, createdAt]
+      properties:
+        id: { type: integer, minimum: 1 }
+        conversationId: { type: integer, minimum: 1 }
+        role: { type: string, enum: [user, assistant, tool] }
+        content: { type: string }
+        toolName: { type: ["string", "null"] }
+        requestId: { type: ["string", "null"], format: uuid }
+        deliveryStatus: { type: ["string", "null"], enum: [pending, completed, failed, null] }
+        attachments:
+          type: array
+          items: { $ref: "#/components/schemas/AgentChatAttachment" }
+        createdAt: { type: string, format: date-time }
+    AgentChatAttachment:
+      type: object
+      required: [objectPath, name, contentType, size]
+      properties:
+        objectPath: { type: string, minLength: 1 }
+        name: { type: string, minLength: 1, maxLength: 180 }
+        contentType: { type: string, enum: [image/jpeg, image/png, image/webp, text/plain, text/markdown, text/csv, application/json] }
+        size: { type: integer, minimum: 1, maximum: 5000000 }
+    CreateAgentChatAttachmentUploadInput:
+      type: object
+      required: [name, contentType, size]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 180 }
+        contentType: { type: string, enum: [image/jpeg, image/png, image/webp, text/plain, text/markdown, text/csv, application/json] }
+        size: { type: integer, minimum: 1, maximum: 5000000 }
+    AgentChatAttachmentUploadResult:
+      type: object
+      required: [uploadUrl, objectPath]
+      properties:
+        uploadUrl: { type: string, format: uri }
+        objectPath: { type: string, minLength: 1 }
+    AgentConversationDetail:
+      type: object
+      required: [conversation, messages]
+      properties:
+        conversation: { $ref: "#/components/schemas/AgentConversation" }
+        messages:
+          type: array
+          items: { $ref: "#/components/schemas/AgentMessage" }
+    CreateAgentConversationInput:
+      type: object
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+    AgentConversationUpdate:
+      type: object
+      required: [title]
+      properties:
+        title: { type: string, minLength: 1, maxLength: 120 }
+    SendAgentMessageInput:
+      type: object
+      required: [content]
+      properties:
+        content: { type: string, minLength: 1, maxLength: 10000 }
+        requestId: { type: string, format: uuid, description: Idempotency key reused when retrying the same message }
+        regenerateMessageId: { type: integer, minimum: 1, description: Regenerate the latest assistant reply without appending another user message }
+        attachments:
+          type: array
+          maxItems: 4
+          items: { $ref: "#/components/schemas/AgentChatAttachment" }
+    AgentStrategy:
+      type: object
+      required: [id, agentId, name, description, status, configuration, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        agentId: { type: string, format: uuid }
+        name: { type: string }
+        description: { type: string }
+        status: { type: string, enum: [draft, paused] }
+        configuration: { type: object, additionalProperties: true }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AgentStrategyInput:
+      type: object
+      required: [name]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 2000 }
+        configuration: { type: object, additionalProperties: true }
+    AgentStrategyUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        description: { type: string, maxLength: 2000 }
+        configuration: { type: object, additionalProperties: true }
+    AgentAutomation:
+      type: object
+      required: [id, agentId, name, instruction, cadence, timeZone, status, nextRunAt, lastRunAt, lastResult, lastError, createdAt, updatedAt]
+      properties:
+        id: { type: string, format: uuid }
+        agentId: { type: string, format: uuid }
+        name: { type: string }
+        instruction: { type: string }
+        cadence: { type: string, enum: [hourly, daily, weekly] }
+        timeZone: { type: string }
+        status: { type: string, enum: [paused, active, running, failed] }
+        nextRunAt: { type: ["string", "null"], format: date-time }
+        lastRunAt: { type: ["string", "null"], format: date-time }
+        lastResult: { type: ["string", "null"] }
+        lastError: { type: ["string", "null"] }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+    AgentAutomationInput:
+      type: object
+      required: [name, instruction, cadence]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        instruction: { type: string, minLength: 1, maxLength: 4000 }
+        cadence: { type: string, enum: [hourly, daily, weekly] }
+        timeZone: { type: string, minLength: 1, maxLength: 80 }
+    AgentAutomationUpdate:
+      type: object
+      properties:
+        name: { type: string, minLength: 1, maxLength: 100 }
+        instruction: { type: string, minLength: 1, maxLength: 4000 }
+        cadence: { type: string, enum: [hourly, daily, weekly] }
+        timeZone: { type: string, minLength: 1, maxLength: 80 }
+        status: { type: string, enum: [paused, active] }
+    AgentActivityItem:
+      type: object
+      required: [id, agentId, category, summary, createdAt]
+      properties:
+        id: { type: integer, minimum: 1 }
+        agentId: { type: string, format: uuid }
+        category: { type: string }
+        summary: { type: string }
+        createdAt: { type: string, format: date-time }
+    AgentActivityPage:
+      type: object
+      required: [items, nextCursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/AgentActivityItem" }
+        nextCursor: { type: ["integer", "null"], minimum: 1 }
+    AgentSecretRotationResult:
+      type: object
+      required: [rotatedCount]
+      properties:
+        rotatedCount: { type: integer, minimum: 0 }
+    AgentMcpScope:
+      type: string
+      enum: [profile:read, portfolio:read, activity:read]
+    AgentMcpToken:
+      type: object
+      required: [id, agentId, label, scopes, createdAt, expiresAt, revokedAt, lastUsedAt]
+      properties:
+        id: { type: string, format: uuid }
+        agentId: { type: string, format: uuid }
+        label: { type: string }
+        scopes:
+          type: array
+          items: { $ref: "#/components/schemas/AgentMcpScope" }
+        createdAt: { type: string, format: date-time }
+        expiresAt: { type: string, format: date-time }
+        revokedAt: { type: ["string", "null"], format: date-time }
+        lastUsedAt: { type: ["string", "null"], format: date-time }
+    AgentMcpTokenInput:
+      type: object
+      required: [label, scopes, expiresInDays]
+      properties:
+        label: { type: string, minLength: 1, maxLength: 80 }
+        scopes:
+          type: array
+          minItems: 1
+          uniqueItems: true
+          items: { $ref: "#/components/schemas/AgentMcpScope" }
+        expiresInDays: { type: integer, minimum: 1, maximum: 30 }
+    AgentMcpTokenCreated:
+      type: object
+      required: [token, metadata]
+      properties:
+        token: { type: string }
+        metadata: { $ref: "#/components/schemas/AgentMcpToken" }
+    AgentMcpRequest:
+      type: object
+      required: [jsonrpc, method]
+      properties:
+        jsonrpc: { type: string, enum: ["2.0"] }
+        id: { type: ["string", "integer", "null"] }
+        method: { type: string, minLength: 1, maxLength: 120 }
+        params: { type: object, additionalProperties: true }
+    AgentMcpResponse:
+      type: object
+      required: [jsonrpc, id]
+      properties:
+        jsonrpc: { type: string, enum: ["2.0"] }
+        id: { type: ["string", "integer", "null"] }
+        result: { type: object, additionalProperties: true }
+        error:
+          type: object
+          required: [code, message]
+          properties:
+            code: { type: integer }
+            message: { type: string }
+    AgentHyperliquidSettingsInput:
+      type: object
+      additionalProperties: false
+      properties:
+        environment: { type: string, enum: [testnet, mainnet] }
+        maxLeverage: { type: number, minimum: 1, maximum: 3 }
+        maxOrderNotionalUsd: { type: number, minimum: 10, maximum: 100000 }
+        maxTotalNotionalUsd: { type: number, minimum: 10, maximum: 500000 }
+        maxDailyLossUsd: { type: number, minimum: 1, maximum: 50000 }
+        maxSlippageBps: { type: integer, minimum: 1, maximum: 500 }
+    AgentHyperliquidSettings:
+      type: object
+      required: [environment, mainnetAvailable, maxLeverage, maxOrderNotionalUsd, maxTotalNotionalUsd, maxDailyLossUsd, maxSlippageBps, apiWalletStatus, apiWalletAddress, apiWalletExpiresAt]
+      properties:
+        environment: { type: string, enum: [testnet, mainnet] }
+        mainnetAvailable: { type: boolean }
+        maxLeverage: { type: number }
+        maxOrderNotionalUsd: { type: number }
+        maxTotalNotionalUsd: { type: number }
+        maxDailyLossUsd: { type: number }
+        maxSlippageBps: { type: integer }
+        apiWalletStatus: { type: string, enum: [not_configured, pending, active, expired, revoked] }
+        apiWalletAddress: { type: ["string", "null"] }
+        apiWalletExpiresAt: { type: ["string", "null"], format: date-time }
+    AgentHyperliquidConnection:
+      type: object
+      required: [status, apiWalletAddress, expiresAt, environment]
+      properties:
+        status: { type: string, enum: [pending, active, expired, revoked] }
+        apiWalletAddress: { type: ["string", "null"] }
+        expiresAt: { type: ["string", "null"], format: date-time }
+        environment: { type: string, enum: [testnet, mainnet] }
+    AgentHyperliquidMarket:
+      type: object
+      required: [coin, assetId, maxLeverage, sizeDecimals, markPrice, oraclePrice, fundingRate, openInterest, observedAt]
+      properties:
+        coin: { type: string }
+        assetId: { type: integer, minimum: 0 }
+        maxLeverage: { type: integer, minimum: 1 }
+        sizeDecimals: { type: integer, minimum: 0, maximum: 8 }
+        markPrice: { type: string }
+        oraclePrice: { type: string }
+        fundingRate: { type: string }
+        openInterest: { type: string }
+        observedAt: { type: string, format: date-time }
+    AgentHyperliquidPosition:
+      type: object
+      required: [coin, size, side, entryPrice, positionValue, unrealizedPnl, leverage, liquidationPrice, fundingSinceOpen]
+      properties:
+        coin: { type: string }
+        size: { type: string }
+        side: { type: string, enum: [long, short] }
+        entryPrice: { type: string }
+        positionValue: { type: string }
+        unrealizedPnl: { type: string }
+        leverage: { type: number }
+        liquidationPrice: { type: ["string", "null"] }
+        fundingSinceOpen: { type: string }
+    AgentHyperliquidOrder:
+      type: object
+      required: [coin, assetId, orderId, clientOrderId, side, price, size, reduceOnly, orderType, timestamp]
+      properties:
+        coin: { type: string }
+        assetId: { type: integer, minimum: 0 }
+        orderId: { type: integer, minimum: 0 }
+        clientOrderId: { type: ["string", "null"] }
+        side: { type: string, enum: [buy, sell] }
+        price: { type: string }
+        size: { type: string }
+        reduceOnly: { type: boolean }
+        orderType: { type: string }
+        timestamp: { type: integer, minimum: 0 }
+    AgentHyperliquidRiskCheck:
+      type: object
+      required: [name, passed, message]
+      properties:
+        name: { type: string }
+        passed: { type: boolean }
+        message: { type: string }
+    AgentHyperliquidDashboard:
+      type: object
+      required: [userAddress, environment, mainnetAvailable, accountValue, withdrawable, totalPositionNotional, dailyLossUsed, markets, positions, openOrders, settings, connection, updatedAt]
+      properties:
+        userAddress: { type: ["string", "null"] }
+        environment: { type: string, enum: [testnet, mainnet] }
+        mainnetAvailable: { type: boolean }
+        accountValue: { type: string }
+        withdrawable: { type: string }
+        totalPositionNotional: { type: string }
+        dailyLossUsed: { type: string }
+        markets:
+          type: array
+          items: { $ref: "#/components/schemas/AgentHyperliquidMarket" }
+        positions:
+          type: array
+          items: { $ref: "#/components/schemas/AgentHyperliquidPosition" }
+        openOrders:
+          type: array
+          items: { $ref: "#/components/schemas/AgentHyperliquidOrder" }
+        settings: { $ref: "#/components/schemas/AgentHyperliquidSettings" }
+        connection: { $ref: "#/components/schemas/AgentHyperliquidConnection" }
+        updatedAt: { type: string, format: date-time }
+    AgentHyperliquidIntentInput:
+      type: object
+      additionalProperties: false
+      required: [requestKey, action, coin]
+      properties:
+        requestKey: { type: string, format: uuid }
+        action: { type: string, enum: [open, close, modify, cancel] }
+        coin: { type: string, minLength: 1, maxLength: 32 }
+        side: { type: string, enum: [buy, sell] }
+        size: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 40 }
+        limitPrice: { type: string, pattern: '^[0-9]+(\.[0-9]+)?$', maxLength: 40 }
+        orderId: { type: integer, minimum: 1 }
+    AgentHyperliquidIntentApproval:
+      type: object
+      additionalProperties: false
+      required: [approved]
+      properties:
+        approved: { type: boolean, enum: [true] }
+    AgentHyperliquidIntent:
+      type: object
+      required: [id, requestKey, action, status, coin, side, size, limitPrice, markPrice, notionalUsd, reduceOnly, riskChecks, exchangeResponse, error, expiresAt, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        requestKey: { type: string, format: uuid }
+        action: { type: string, enum: [open, close, modify, cancel] }
+        status: { type: string, enum: [preview, submitting, submitted, confirmed, rejected, failed, expired, cancelled] }
+        coin: { type: string }
+        side: { type: ["string", "null"], enum: [buy, sell, null] }
+        size: { type: ["string", "null"] }
+        limitPrice: { type: ["string", "null"] }
+        markPrice: { type: ["string", "null"] }
+        notionalUsd: { type: ["string", "null"] }
+        reduceOnly: { type: boolean }
+        riskChecks:
+          type: array
+          items: { $ref: "#/components/schemas/AgentHyperliquidRiskCheck" }
+        exchangeResponse: { type: ["object", "null"], additionalProperties: true }
+        error: { type: ["string", "null"] }
+        expiresAt: { type: string, format: date-time }
+        createdAt: { type: string, format: date-time }
+
