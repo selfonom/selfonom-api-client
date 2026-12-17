@@ -31,3 +31,7 @@ pnpm run typecheck
 After editing `openapi.yaml`, run `codegen` and commit the regenerated files. The server-side Zod schemas live in [selfonom-api](https://github.com/selfonom/selfonom-api) and are generated from this same spec.
 
 Part of the Selfonom project: `selfonom-api`, `selfonom-api-client`, `selfonom-web-`, `selfonom-app`, `selfonom-agent`, `selfonom-docs`, `selfonom-mockup-sandbox`.
+
+## License
+
+[MIT](LICENSE)

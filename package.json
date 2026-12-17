@@ -1,13 +1,17 @@
 {
   "name": "@selfonom/api-client",
   "version": "0.1.0",
+  "license": "MIT",
   "description": "OpenAPI spec and typed React Query client for the Selfonom API.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts",
     "./openapi.yaml": "./openapi.yaml"
   },
-  "files": ["src", "openapi.yaml"],
+  "files": [
+    "src",
+    "openapi.yaml"
+  ],
   "scripts": {
     "codegen": "orval --config ./orval.config.ts",
     "typecheck": "tsc -p tsconfig.json --noEmit"
